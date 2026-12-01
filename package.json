@@ -1,0 +1,65 @@
+{
+  "name": "@zhangxij/dsh-yoyo-bubbles",
+  "version": "1.0.0",
+  "description": "深蓝色全屏泡泡乐园：轻触即冒出彩色泡泡或小鱼，可设 1–15 分钟游玩时长，到点播放温柔提示音。纯客户端、不联网、不上传。",
+  "private": false,
+  "type": "module",
+  "license": "MIT",
+  "author": "zhangxij",
+  "icon": "./icon.svg",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhang-1239/dsh-yoyo-bubbles.git"
+  },
+  "homepage": "https://github.com/zhang-1239/dsh-yoyo-bubbles#readme",
+  "bugs": {
+    "url": "https://github.com/zhang-1239/dsh-yoyo-bubbles/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek",
+    "harness",
+    "cordis",
+    "bubble",
+    "break-reminder"
+  ],
+  "files": [
+    "index.js",
+    "client.js",
+    "seed.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "icon-512.png",
+    "screenshots.json",
+    "docs/screenshots",
+    "assets/rest.mp3",
+    "assets/rest-generic.mp3",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node --check seed.js",
+    "prepublishOnly": "npm run check"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
