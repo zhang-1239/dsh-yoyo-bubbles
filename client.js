@@ -18,6 +18,83 @@ window.__ModuleLoader__.load({
     const ESC_HOLD_MS = 1400;
     const SETTINGS_KEY = 'yoyo-bubbles:settings:v1';
     const MAX_AUDIO_BYTES = 1.5 * 1024 * 1024;
+
+    /**
+     * Sing-along melodies. One tap sings one syllable, so every entry is
+     * [MIDI note, beats, syllable]; the note's own length follows the song and
+     * the tap decides when the next syllable starts.
+     */
+    const SONGS = {
+      star: {
+        bpm: 100,
+        notes: [
+          [60, 1, '一'], [60, 1, '闪'], [67, 1, '一'], [67, 1, '闪'], [69, 1, '亮'], [69, 1, '晶'], [67, 2, '晶'],
+          [65, 1, '满'], [65, 1, '天'], [64, 1, '都'], [64, 1, '是'], [62, 1, '小'], [62, 1, '星'], [60, 2, '星'],
+          [67, 1, '挂'], [67, 1, '在'], [65, 1, '天'], [65, 1, '上'], [64, 1, '放'], [64, 1, '光'], [62, 2, '明'],
+          [67, 1, '好'], [67, 1, '像'], [65, 1, '许'], [65, 1, '多'], [64, 1, '小'], [64, 1, '眼'], [62, 2, '睛'],
+          [60, 1, '一'], [60, 1, '闪'], [67, 1, '一'], [67, 1, '闪'], [69, 1, '亮'], [69, 1, '晶'], [67, 2, '晶'],
+          [65, 1, '满'], [65, 1, '天'], [64, 1, '都'], [64, 1, '是'], [62, 1, '小'], [62, 1, '星'], [60, 2, '星'],
+        ],
+      },
+      santa: {
+        bpm: 120,
+        notes: [
+          [64, 0.5, '叮'], [64, 0.5, '叮'], [64, 1, '当'],
+          [64, 0.5, '叮'], [64, 0.5, '叮'], [64, 1, '当'],
+          [64, 0.5, '铃'], [67, 0.5, '儿'], [72, 1, '响'], [74, 1, '叮'], [76, 1.5, '当'],
+          [65, 0.5, '我'], [65, 0.5, '们'], [65, 1, '滑'], [65, 1, '雪'],
+          [65, 0.5, '多'], [64, 0.5, '快'], [64, 2, '乐'],
+          [64, 1, '我'], [64, 1, '们'], [62, 1, '坐'], [62, 1, '在'],
+          [64, 0.5, '雪'], [62, 0.5, '橇'], [67, 2, '上'],
+        ],
+      },
+      /* 初版旋律（凭印象拼的，音高待校准）。歌词按公开版本。 */
+      courage: {
+        bpm: 120,
+        notes: [
+          [67, 1, '心'], [67, 0.5, '里'], [69, 0.5, '种'], [67, 1, '下'], [64, 1, '一'],
+          [67, 1, '颗'], [69, 1, '种'], [67, 0.5, '子'], [64, 0.5, '哒'], [62, 1, '啦'],
+          [64, 1, '滴'], [67, 1, '哒'], [69, 2, '啦'],
+          [67, 1, '它'], [67, 0.5, '能'], [69, 0.5, '实'], [67, 1, '现'], [64, 1, '小'],
+          [67, 1, '小'], [69, 1, '愿'], [64, 0.5, '望'], [62, 0.5, '有'], [60, 1, '神'],
+          [62, 1, '奇'], [64, 1, '魔'], [67, 2, '法'],
+          [60, 0.5, '勇'], [60, 0.5, '气'], [67, 1, '大'], [67, 1, '爆'], [64, 2, '发'],
+        ],
+      },
+      /* 初版旋律（凭印象拼的，音高待校准）。 */
+      conch: {
+        bpm: 112,
+        notes: [
+          [64, 0.5, '小'], [67, 0.5, '螺'], [69, 1, '号'], [67, 0.5, '嘀'], [64, 0.5, '嘀'],
+          [67, 1, '嘀'], [62, 2, '吹'],
+          [69, 0.5, '海'], [67, 0.5, '鸥'], [64, 1, '听'], [62, 0.5, '了'], [64, 0.5, '展'],
+          [67, 1, '翅'], [69, 2, '飞'],
+          [64, 0.5, '小'], [67, 0.5, '螺'], [69, 1, '号'], [67, 0.5, '嘀'], [64, 0.5, '嘀'],
+          [67, 1, '嘀'], [62, 2, '吹'],
+          [69, 0.5, '浪'], [67, 0.5, '花'], [64, 1, '听'], [62, 0.5, '了'], [64, 0.5, '笑'],
+          [67, 1, '微'], [69, 2, '微'],
+        ],
+      },
+    };
+    const SONG_IDS = ['star', 'santa', 'courage', 'conch'];
+
+    /** 唱歌模式里每个音节随机用的字色 */
+    const SYLLABLE_INKS = [
+      '#e5397f',
+      '#7b3ff2',
+      '#0a84ff',
+      '#00997a',
+      '#ef6c00',
+      '#c81e5b',
+      '#5b21b6',
+      '#0f766e',
+    ];
+
+
+    function midiHz(midi) {
+      return 440 * Math.pow(2, (midi - 69) / 12);
+    }
+
     const DEFAULT_SETTINGS = Object.freeze({ minutes: 2, reminder: 'voice', customAudio: '' });
     const NS = 'yoyo.bubbles';
 
@@ -25,6 +102,11 @@ window.__ModuleLoader__.load({
       zh: {
         settings: '设置',
         close: '关闭',
+        starSong: '小星星',
+        santaSong: '铃儿响叮当',
+        courageSong: '勇气大爆发',
+        conchSong: '小螺号',
+        songHint: '选一首歌，点一下唱一个字',
         openGarden: '打开泡泡乐园',
         minutes: '每次看几分钟',
         minuteUnit: '分钟',
@@ -49,6 +131,11 @@ window.__ModuleLoader__.load({
       en: {
         settings: 'Settings',
         close: 'Close',
+        starSong: 'Twinkle Twinkle',
+        santaSong: 'Jingle Bells',
+        courageSong: 'Brave Burst',
+        conchSong: 'Little Conch',
+        songHint: 'Pick a tune: one tap sings one syllable',
         openGarden: 'Open bubble garden',
         minutes: 'Play time',
         minuteUnit: 'min',
@@ -150,8 +237,8 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function makeBubble(x, y, id) {
-      const size = rand(42, 94);
+    function makeBubble(x, y, id, forcedSize) {
+      const size = forcedSize || rand(42, 94);
       const startX = clamp(x - size / 2, 6, Math.max(6, window.innerWidth - size - 6));
       const startY = clamp(y - size / 2, 6, Math.max(6, window.innerHeight - size - 6));
       const dx = rand(-72, 72);
@@ -173,6 +260,19 @@ window.__ModuleLoader__.load({
         dx4: dx,
         dy4: dy,
       };
+    }
+
+    function makeSquare(x, y, id, size) {
+      const entity = makeBubble(x, y, id, size);
+      entity.kind = 'square';
+      return entity;
+    }
+
+    function makeStar(x, y, id, size) {
+      const entity = makeBubble(x, y, id, size);
+      entity.kind = 'star';
+      entity.hue = 44;
+      return entity;
     }
 
     function makeFish(x, y, id) {
@@ -313,6 +413,27 @@ window.__ModuleLoader__.load({
 
       .yoyo-entities { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
       .yoyo-entity { position: absolute; pointer-events: none; will-change: transform, opacity; }
+      .yoyo-entity.is-rise { animation: yoyo-bubble-rise var(--dur) cubic-bezier(0.22, 0.61, 0.36, 1) forwards; }
+
+      /* 正在唱的这个放大、唱过的缩小，孩子一眼能看出轮到哪个 */
+      .yoyo-shape {
+        position: relative;
+        display: block;
+        width: 100%;
+        height: 100%;
+        transform: scale(0.82);
+        transition: transform 280ms cubic-bezier(0.34, 1.32, 0.6, 1);
+        will-change: transform;
+      }
+      .yoyo-entity.is-latest .yoyo-shape {
+        transform: scale(1.18);
+        animation: yoyo-shape-pop 320ms cubic-bezier(0.34, 1.42, 0.6, 1);
+      }
+      @keyframes yoyo-shape-pop {
+        0% { transform: scale(0.9); }
+        62% { transform: scale(1.28); }
+        100% { transform: scale(1.18); }
+      }
 
       .yoyo-bubble {
         border-radius: 50%;
@@ -325,7 +446,6 @@ window.__ModuleLoader__.load({
           inset -8px -10px 18px hsla(var(--hue), 90%, 50%, 0.18),
           inset 6px 8px 16px rgba(255, 255, 255, 0.35),
           0 0 22px hsla(var(--hue), 100%, 72%, 0.4);
-        animation: yoyo-bubble-rise var(--dur) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
       }
       .yoyo-bubble::after {
         content: '';
@@ -344,6 +464,39 @@ window.__ModuleLoader__.load({
         background: rgba(255, 255, 255, 0.88);
         transform: rotate(-32deg);
         filter: blur(1px);
+      }
+      .yoyo-square {
+        border-radius: 26%;
+        background:
+          radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.96) 0 5%, rgba(255, 255, 255, 0.32) 12%, transparent 30%),
+          radial-gradient(circle at 70% 78%, hsla(var(--hue), 100%, 80%, 0.5) 0%, transparent 50%),
+          radial-gradient(circle at 46% 40%, hsla(var(--hue), 96%, 84%, 0.2) 0%, hsla(var(--hue), 96%, 68%, 0.32) 58%, hsla(var(--hue), 92%, 58%, 0.5) 88%, hsla(var(--hue), 92%, 74%, 0.75) 100%);
+        border: 1.5px solid hsla(var(--hue), 100%, 88%, 0.7);
+        box-shadow:
+          inset -6px -8px 16px hsla(var(--hue), 90%, 50%, 0.16),
+          inset 5px 7px 14px rgba(255, 255, 255, 0.3),
+          0 0 20px hsla(var(--hue), 100%, 72%, 0.36);
+      }
+      .yoyo-square::before {
+        content: '';
+        position: absolute;
+        left: 21%;
+        top: 15%;
+        width: 26%;
+        height: 12%;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.86);
+        filter: blur(1px);
+        transform: rotate(-28deg);
+      }
+      .yoyo-star-shape {
+        clip-path: polygon(50% 1%, 61.8% 36.6%, 98% 36.6%, 68.8% 58%, 79.4% 92.6%, 50% 71.2%, 20.6% 92.6%, 31.2% 58%, 2% 36.6%, 38.2% 36.6%);
+        background:
+          radial-gradient(circle at 46% 40%, rgba(255, 255, 255, 0.92) 0 3%, rgba(255, 250, 226, 0.52) 11%, rgba(216, 242, 255, 0.36) 30%, rgba(176, 224, 255, 0.2) 60%, rgba(150, 206, 255, 0.08) 100%);
+        filter:
+          drop-shadow(0 0 12px rgba(198, 236, 255, 0.65))
+          drop-shadow(0 0 28px rgba(255, 244, 210, 0.4));
+        opacity: 0.94;
       }
       @keyframes yoyo-bubble-rise {
         0% { transform: translate3d(0, 0, 0) scale(0.16); opacity: 0; }
@@ -465,6 +618,67 @@ window.__ModuleLoader__.load({
       .yoyo-control:active { transform: scale(0.94); }
       .yoyo-control:focus-visible { outline: 2px solid #bdefff; outline-offset: 2px; }
       .yoyo-control svg { width: 19px; height: 19px; display: block; }
+
+      .yoyo-songs {
+        position: fixed;
+        top: 26px;
+        left: 25%;
+        transform: translateX(-50%);
+        z-index: 4;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        pointer-events: auto;
+      }
+      .yoyo-song {
+        width: 58px;
+        height: 58px;
+        padding: 0;
+        display: grid;
+        place-items: center;
+        border: 0;
+        background: transparent;
+        color: #ffe9a8;
+        cursor: pointer;
+        opacity: 0.58;
+        filter: drop-shadow(0 0 10px rgba(150, 214, 255, 0.35));
+        transition: opacity 200ms ease, transform 200ms ease, filter 200ms ease;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .yoyo-song:hover { opacity: 0.92; transform: scale(1.06); }
+      .yoyo-song:active { transform: scale(0.94); }
+      .yoyo-song:focus-visible { outline: 2px solid #bdefff; outline-offset: 4px; border-radius: 12px; }
+      .yoyo-song svg { width: 48px; height: 48px; display: block; overflow: visible; }
+      .yoyo-song.is-on {
+        opacity: 1;
+        transform: scale(1.12);
+        filter:
+          drop-shadow(0 0 14px rgba(255, 240, 190, 0.85))
+          drop-shadow(0 0 26px rgba(150, 214, 255, 0.55));
+      }
+      .yoyo-syllable {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        line-height: 1;
+        font-weight: 800;
+        color: rgba(8, 34, 60, 0.88);
+        text-shadow:
+          0 0 6px rgba(255, 255, 255, 0.9),
+          0 1px 0 rgba(255, 255, 255, 0.85),
+          0 -1px 0 rgba(255, 255, 255, 0.85);
+        pointer-events: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .yoyo-syllable-inside {
+        inset: auto;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+      }
 
       .yoyo-settings-backdrop {
         position: fixed;
@@ -709,6 +923,9 @@ window.__ModuleLoader__.load({
         .yoyo-hourglass { right: 18px; bottom: 18px; width: 62px; height: 90px; }
         .yoyo-controls { top: 14px; right: 14px; gap: 8px; }
         .yoyo-control { width: 36px; height: 36px; }
+        .yoyo-songs { top: 14px; left: 25%; gap: 8px; }
+        .yoyo-song { width: 44px; height: 44px; }
+        .yoyo-song svg { width: 36px; height: 36px; }
         .yoyo-settings-backdrop { padding: 12px; }
         .yoyo-settings-card { padding: 18px; border-radius: 18px; }
         .yoyo-stepper { gap: 14px; }
@@ -833,6 +1050,91 @@ window.__ModuleLoader__.load({
         }),
       );
     }
+
+    function StarIcon() {
+      return h(
+        'svg',
+        { viewBox: '0 0 24 24', 'aria-hidden': true },
+        h('path', {
+          d: 'M12 2.4l2.94 6.1 6.66.96-4.86 4.72 1.14 6.66L12 17.66l-5.88 3.18 1.14-6.66L2.4 9.46l6.66-.96Z',
+          fill: 'rgba(255, 246, 210, 0.3)',
+          stroke: 'rgba(255, 249, 224, 0.92)',
+          strokeWidth: 1.1,
+          strokeLinejoin: 'round',
+          strokeLinecap: 'round',
+        }),
+        h('circle', { cx: 12, cy: 10.6, r: 1.5, fill: 'rgba(255, 255, 255, 0.92)' }),
+      );
+    }
+
+    function SantaIcon() {
+      return h(
+        'svg',
+        { viewBox: '0 0 24 24', 'aria-hidden': true },
+        h('circle', { cx: 12, cy: 13.4, r: 5.8, fill: '#f7d0b2' }),
+        h('path', {
+          d: 'M12 20.4c-3.9 0-6.7-2.6-6.7-6.3 2.2 1.2 4.4 1.8 6.7 1.8s4.5-.6 6.7-1.8c0 3.7-2.8 6.3-6.7 6.3Z',
+          fill: '#ffffff',
+        }),
+        h('path', {
+          d: 'M5.2 10.6c0-3.6 3-6.5 6.8-6.5s6.8 2.9 6.8 6.5Z',
+          fill: '#e2412f',
+        }),
+        h('rect', { x: 4.8, y: 9.9, width: 14.4, height: 2.5, rx: 1.25, fill: '#ffffff' }),
+        h('circle', { cx: 18.6, cy: 4.9, r: 1.8, fill: '#ffffff' }),
+        h('circle', { cx: 9.8, cy: 13.6, r: 0.9, fill: '#3b2a22' }),
+        h('circle', { cx: 14.2, cy: 13.6, r: 0.9, fill: '#3b2a22' }),
+        h('circle', { cx: 12, cy: 15.3, r: 0.8, fill: '#dd7d6b' }),
+      );
+    }
+
+    function CourageIcon() {
+      return h(
+        'svg',
+        { viewBox: '0 0 24 24', 'aria-hidden': true },
+        h('path', {
+          d: 'M13.6 2.2 5 13.4h5.4L9.2 21.8 20 9.9h-5.8Z',
+          fill: 'rgba(255, 214, 120, 0.34)',
+          stroke: 'rgba(255, 228, 160, 0.95)',
+          strokeWidth: 1.1,
+          strokeLinejoin: 'round',
+        }),
+      );
+    }
+
+    function ConchIcon() {
+      return h(
+        'svg',
+        { viewBox: '0 0 24 24', 'aria-hidden': true },
+        h('path', {
+          d: 'M6.2 19.6C6.2 10.5 10.6 4.6 16.2 4.6c2.9 0 5 2.1 5 4.7 0 2.2-1.5 3.9-3.6 3.9-1.8 0-3.1-1.2-3.1-2.8 0-1.2.8-2.1 1.9-2.1',
+          stroke: 'rgba(168, 236, 255, 0.9)',
+          strokeWidth: 1.6,
+          strokeLinecap: 'round',
+          fill: 'rgba(120, 200, 255, 0.14)',
+        }),
+        h('path', {
+          d: 'M5.4 20.4h10.8',
+          stroke: 'rgba(168, 236, 255, 0.7)',
+          strokeWidth: 1.5,
+          strokeLinecap: 'round',
+        }),
+        h('path', {
+          d: 'M9.4 15.8c1.4 1 3.2 1.2 4.6.4',
+          stroke: 'rgba(220, 248, 255, 0.55)',
+          strokeWidth: 1.1,
+          strokeLinecap: 'round',
+          fill: 'none',
+        }),
+      );
+    }
+
+    const SONG_ICONS = {
+      star: StarIcon,
+      santa: SantaIcon,
+      courage: CourageIcon,
+      conch: ConchIcon,
+    };
 
     function PlayIcon() {
       return h(
@@ -962,10 +1264,13 @@ window.__ModuleLoader__.load({
       const [settingsOpen, setSettingsOpen] = useState(false);
       const [settingsError, setSettingsError] = useState('');
       const [runDuration, setRunDuration] = useState(DEFAULT_SETTINGS.minutes * 60000);
+      const [song, setSong] = useState('');
 
       const modeRef = useRef('closed');
       const sessionRef = useRef(0);
       const sequenceRef = useRef(0);
+      const songRef = useRef('');
+      const songIndexRef = useRef(0);
       const timerStartedRef = useRef(false);
       const settingsOpenRef = useRef(false);
       const settingsRef = useRef(settings);
@@ -1210,19 +1515,72 @@ window.__ModuleLoader__.load({
         }
       }, [ensureAudio]);
 
+      const playNote = useCallback(
+        (midi, durationSec) => {
+          const ac = ensureAudio();
+          if (!ac) return;
+          if (ac.state === 'suspended') {
+            void ac.resume().catch(() => {});
+          }
+          try {
+            const start = ac.currentTime + 0.008;
+            const end = start + Math.max(0.18, durationSec);
+            const master = ac.createGain();
+            master.gain.setValueAtTime(0.0001, start);
+            master.gain.exponentialRampToValueAtTime(0.16, start + 0.014);
+            master.gain.exponentialRampToValueAtTime(0.0001, end);
+            master.connect(ac.destination);
+            const base = midiHz(midi);
+            const voices = [
+              { type: 'triangle', ratio: 1, level: 1 },
+              { type: 'sine', ratio: 2, level: 0.3 },
+              { type: 'sine', ratio: 0.5, level: 0.2 },
+            ];
+            for (const voice of voices) {
+              const osc = ac.createOscillator();
+              const gain = ac.createGain();
+              osc.type = voice.type;
+              osc.frequency.setValueAtTime(base * voice.ratio, start);
+              gain.gain.setValueAtTime(voice.level, start);
+              osc.connect(gain);
+              gain.connect(master);
+              osc.start(start);
+              osc.stop(end + 0.03);
+            }
+          } catch {
+            /* the bubble still appears when a browser refuses the sound */
+          }
+        },
+        [ensureAudio],
+      );
+
       const removeEntity = useCallback((id) => {
         setEntities((prev) => prev.filter((entity) => entity.id !== id));
       }, []);
 
       const spawnEntity = useCallback(
-        (x, y) => {
+        (x, y, syllable) => {
           if (modeRef.current !== 'play' || settingsOpenRef.current) return;
           sequenceRef.current += 1;
-          const kind = Math.random() < 0.55 ? 'bubble' : 'fish';
-          const entity =
-            kind === 'bubble'
-              ? makeBubble(x, y, sequenceRef.current)
-              : makeFish(x, y, sequenceRef.current);
+          const kind = syllable
+            ? pick(['bubble', 'square', 'fish', 'star'])
+            : Math.random() < 0.55
+              ? 'bubble'
+              : 'fish';
+          let entity;
+          if (kind === 'bubble') {
+            entity = makeBubble(x, y, sequenceRef.current, syllable ? rand(66, 94) : 0);
+          } else if (kind === 'square') {
+            entity = makeSquare(x, y, sequenceRef.current, rand(66, 96));
+          } else if (kind === 'star') {
+            entity = makeStar(x, y, sequenceRef.current, rand(62, 92));
+          } else {
+            entity = makeFish(x, y, sequenceRef.current);
+          }
+          if (syllable) {
+            entity.text = syllable;
+            entity.ink = pick(SYLLABLE_INKS);
+          }
           setEntities((prev) => {
             const next =
               prev.length >= MAX_ENTITIES
@@ -1231,9 +1589,34 @@ window.__ModuleLoader__.load({
             next.push(entity);
             return next;
           });
-          playPop();
+          if (!syllable) playPop();
         },
         [playPop],
+      );
+
+      const singNext = useCallback(
+        (x, y) => {
+          const tune = SONGS[songRef.current];
+          if (!tune) return false;
+          const index = songIndexRef.current % tune.notes.length;
+          songIndexRef.current += 1;
+          const [midi, beats, syllable] = tune.notes[index];
+          spawnEntity(x, y, syllable);
+          playNote(midi, (beats * 60) / tune.bpm);
+          return true;
+        },
+        [playNote, spawnEntity],
+      );
+
+      const chooseSong = useCallback(
+        (id) => {
+          const next = songRef.current === id ? '' : id;
+          songRef.current = next;
+          songIndexRef.current = 0;
+          setSong(next);
+          if (next) unlockAudio();
+        },
+        [unlockAudio],
       );
 
       const close = useCallback(() => {
@@ -1414,6 +1797,7 @@ window.__ModuleLoader__.load({
 
       const open = useCallback(() => {
         sessionRef.current += 1;
+        songIndexRef.current = 0;
         modeRef.current = 'play';
         setMode('play');
         setEntities([]);
@@ -1554,9 +1938,11 @@ window.__ModuleLoader__.load({
           event.preventDefault();
           unlockAudio();
           startTimer();
-          spawnEntity(event.clientX, event.clientY);
+          if (!singNext(event.clientX, event.clientY)) {
+            spawnEntity(event.clientX, event.clientY);
+          }
         },
-        [spawnEntity, startTimer, unlockAudio],
+        [singNext, spawnEntity, startTimer, unlockAudio],
       );
 
       useEffect(() => {
@@ -1593,10 +1979,9 @@ window.__ModuleLoader__.load({
           if (modeRef.current !== 'play' || event.repeat) return;
           unlockAudio();
           startTimer();
-          spawnEntity(
-            rand(window.innerWidth * 0.12, window.innerWidth * 0.88),
-            rand(window.innerHeight * 0.3, window.innerHeight * 0.82),
-          );
+          const keyX = rand(window.innerWidth * 0.12, window.innerWidth * 0.88);
+          const keyY = rand(window.innerHeight * 0.3, window.innerHeight * 0.82);
+          if (!singNext(keyX, keyY)) spawnEntity(keyX, keyY);
         };
         const onKeyUp = (event) => {
           if (event.key === 'Escape' && escHoldRef.current) {
@@ -1622,7 +2007,7 @@ window.__ModuleLoader__.load({
             escHoldRef.current = 0;
           }
         };
-      }, [mode, close, closeSettings, spawnEntity, startTimer, unlockAudio]);
+      }, [mode, close, closeSettings, singNext, spawnEntity, startTimer, unlockAudio]);
 
       useEffect(() => {
         return () => {
@@ -1715,10 +2100,24 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { className: 'yoyo-entities' },
-                entities.map((entity) => {
-                  const isBubble = entity.kind === 'bubble';
-                  const style = isBubble
+                entities.map((entity, index) => {
+                  const isFish = entity.kind === 'fish';
+                  const isLatest = index === entities.length - 1;
+                  const style = isFish
                     ? {
+                        left: px(entity.x),
+                        top: px(entity.y),
+                        width: px(entity.width),
+                        height: px(entity.height),
+                        '--dur': entity.duration + 'ms',
+                        '--fx1': px(entity.fx1),
+                        '--fy1': px(entity.fy1),
+                        '--fx2': px(entity.fx2),
+                        '--fy2': px(entity.fy2),
+                        '--fx3': px(entity.fx3),
+                        '--fy3': px(entity.fy3),
+                      }
+                    : {
                         left: px(entity.x),
                         top: px(entity.y),
                         width: px(entity.size),
@@ -1733,45 +2132,99 @@ window.__ModuleLoader__.load({
                         '--dy3': px(entity.dy3),
                         '--dx4': px(entity.dx4),
                         '--dy4': px(entity.dy4),
-                      }
-                    : {
-                        left: px(entity.x),
-                        top: px(entity.y),
-                        width: px(entity.width),
-                        height: px(entity.height),
-                        '--dur': entity.duration + 'ms',
-                        '--fx1': px(entity.fx1),
-                        '--fy1': px(entity.fy1),
-                        '--fx2': px(entity.fx2),
-                        '--fy2': px(entity.fy2),
-                        '--fx3': px(entity.fx3),
-                        '--fy3': px(entity.fy3),
                       };
+                  const shapeClass =
+                    entity.kind === 'square'
+                      ? 'yoyo-square'
+                      : entity.kind === 'star'
+                        ? 'yoyo-star-shape'
+                        : isFish
+                          ? 'yoyo-fish-swim'
+                          : 'yoyo-bubble';
+                  const label = entity.text
+                    ? h(
+                        'span',
+                        {
+                          className: 'yoyo-syllable' + (isFish ? ' yoyo-syllable-inside' : ''),
+                          style: {
+                            color: entity.ink || 'rgba(8, 34, 60, 0.88)',
+                            fontSize: px(
+                              isFish
+                                ? entity.height * 0.28
+                                : entity.size * (entity.kind === 'star' ? 0.34 : 0.42),
+                            ),
+                          },
+                          'aria-hidden': true,
+                        },
+                        entity.text,
+                      )
+                    : null;
                   return h(
                     'div',
                     {
                       key: entity.id,
                       className:
-                        'yoyo-entity ' + (isBubble ? 'yoyo-bubble' : 'yoyo-fish-swim'),
+                        'yoyo-entity ' +
+                        (isFish ? 'yoyo-fish-swim' : 'is-rise') +
+                        (isLatest ? ' is-latest' : ''),
                       style,
                       onAnimationEnd: (event) => {
                         if (event.target === event.currentTarget) removeEntity(entity.id);
                       },
                     },
-                    isBubble
-                      ? h('i', { className: 'yoyo-bubble-shine' })
-                      : h(
-                          'div',
-                          { className: 'yoyo-fish-bob' },
-                          h(FishArt, {
-                            palette: entity.palette,
-                            mirrored: entity.dir < 0,
-                          }),
-                        ),
+                    h(
+                      'div',
+                      { className: 'yoyo-shape ' + shapeClass },
+                      isFish
+                        ? h(
+                            'div',
+                            { className: 'yoyo-fish-bob' },
+                            h(FishArt, {
+                              palette: entity.palette,
+                              mirrored: entity.dir < 0,
+                            }),
+                            label,
+                          )
+                        : h(
+                            React.Fragment,
+                            null,
+                            entity.kind === 'bubble'
+                              ? h('i', { className: 'yoyo-bubble-shine' })
+                              : null,
+                            label,
+                          ),
+                    ),
                   );
                 }),
               ),
               timerStarted ? h(Hourglass, { durationMs: runDuration }) : null,
+              mode === 'play'
+                ? h(
+                    'div',
+                    {
+                      className: 'yoyo-songs',
+                      role: 'group',
+                      'aria-label': tr('songHint'),
+                      onPointerDown: (event) => event.stopPropagation(),
+                    },
+                    SONG_IDS.map((id) => {
+                      const Icon = SONG_ICONS[id];
+                      return h(
+                        'button',
+                        {
+                          key: id,
+                          type: 'button',
+                          className: 'yoyo-song' + (song === id ? ' is-on' : ''),
+                          onClick: () => chooseSong(id),
+                          'aria-label': tr(id + 'Song'),
+                          'aria-pressed': song === id,
+                          title: tr(id + 'Song'),
+                        },
+                        h(Icon),
+                      );
+                    }),
+                  )
+                : null,
               h(
                 'div',
                 {
