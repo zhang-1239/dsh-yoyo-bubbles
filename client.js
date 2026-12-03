@@ -95,7 +95,16 @@ window.__ModuleLoader__.load({
       return 440 * Math.pow(2, (midi - 69) / 12);
     }
 
-    const DEFAULT_SETTINGS = Object.freeze({ minutes: 2, reminder: 'voice', customAudio: '' });
+    const DEFAULT_SETTINGS = Object.freeze({
+      minutes: 2,
+      reminder: 'voice',
+      customAudio: '',
+      growMs: 320,
+      shrinkMs: 280,
+    });
+    const SONGS_POS_KEY = 'yoyo-bubbles:songs-pos:v2';
+    /** 音乐喷泉：5 档高度对应 5 个音，1 = 最下面、5 = 最上面 */
+    const FOUNTAIN_NOTES = [60, 64, 67, 72, 76];
     const NS = 'yoyo.bubbles';
 
     const DICTS = {
@@ -107,10 +116,17 @@ window.__ModuleLoader__.load({
         courageSong: '勇气大爆发',
         conchSong: '小螺号',
         songHint: '选一首歌，点一下唱一个字',
+        fountain: '音乐喷泉',
+        fountainHint: '点高处音就高，点低处音就低',
+        animSpeed: '动画速度',
+        growSpeed: '当前放大',
+        shrinkSpeed: '之前缩小',
+        animHint: '数字越小越快，拖动即时生效',
         openGarden: '打开泡泡乐园',
         minutes: '每次看几分钟',
         minuteUnit: '分钟',
         minutesHint: '宝宝第一次触碰后开始计时',
+        minutesHintRunning: '已经在计时了，改时长下次进来生效',
         reminder: '最后的提示音',
         reminderVoice: '温柔语音',
         reminderChime: '轻柔铃声',
@@ -136,10 +152,17 @@ window.__ModuleLoader__.load({
         courageSong: 'Brave Burst',
         conchSong: 'Little Conch',
         songHint: 'Pick a tune: one tap sings one syllable',
+        fountain: 'Music fountain',
+        fountainHint: 'Tap high for a high note, low for a low note',
+        animSpeed: 'Animation speed',
+        growSpeed: 'Grow current',
+        shrinkSpeed: 'Shrink past',
+        animHint: 'Lower is faster; dragging applies live',
         openGarden: 'Open bubble garden',
         minutes: 'Play time',
         minuteUnit: 'min',
         minutesHint: 'The timer starts on the first touch.',
+        minutesHintRunning: 'Already counting — a new time applies next visit.',
         reminder: 'Final reminder',
         reminderVoice: 'Gentle voice',
         reminderChime: 'Soft chime',
@@ -216,7 +239,54 @@ window.__ModuleLoader__.load({
         typeof source.customAudio === 'string' && source.customAudio.startsWith('data:audio/')
           ? source.customAudio
           : '';
-      return { minutes, reminder, customAudio };
+      const growMs = clamp(
+        Math.round(Number(source.growMs) || DEFAULT_SETTINGS.growMs),
+        80,
+        900,
+      );
+      const shrinkMs = clamp(
+        Math.round(Number(source.shrinkMs) || DEFAULT_SETTINGS.shrinkMs),
+        80,
+        1200,
+      );
+      return { minutes, reminder, customAudio, growMs, shrinkMs };
+    }
+
+    function defaultSongPos(index) {
+      const mobile = typeof window !== 'undefined' && window.innerWidth <= 720;
+      const size = mobile ? 44 : 58;
+      const gap = mobile ? 8 : 14;
+      const top = mobile ? 14 : 26;
+      const width = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+      return {
+        x: Math.round(width * 0.25 - size / 2),
+        y: top + index * (size + gap),
+      };
+    }
+
+    function readSongPositions() {
+      try {
+        const raw = window.localStorage.getItem(SONGS_POS_KEY);
+        if (!raw) return {};
+        const data = JSON.parse(raw);
+        const out = {};
+        for (const id of SONG_IDS) {
+          const x = Number(data?.[id]?.x);
+          const y = Number(data?.[id]?.y);
+          if (Number.isFinite(x) && Number.isFinite(y)) out[id] = { x, y };
+        }
+        return out;
+      } catch {
+        return {};
+      }
+    }
+
+    function saveSongPositions(map) {
+      try {
+        window.localStorage.setItem(SONGS_POS_KEY, JSON.stringify(map));
+      } catch {
+        /* 存不下就算了，位置只在这次会话里有效 */
+      }
     }
 
     function readSettings() {
@@ -415,24 +485,44 @@ window.__ModuleLoader__.load({
       .yoyo-entity { position: absolute; pointer-events: none; will-change: transform, opacity; }
       .yoyo-entity.is-rise { animation: yoyo-bubble-rise var(--dur) cubic-bezier(0.22, 0.61, 0.36, 1) forwards; }
 
-      /* 正在唱的这个放大、唱过的缩小，孩子一眼能看出轮到哪个 */
+      /* 正在唱的这个明显放大、全亮；唱过的变暗变小、慢慢淡出，起衬托作用 */
       .yoyo-shape {
         position: relative;
         display: block;
         width: 100%;
         height: 100%;
-        transform: scale(0.82);
-        transition: transform 280ms cubic-bezier(0.34, 1.32, 0.6, 1);
-        will-change: transform;
+        transform: scale(0.58);
+        opacity: 0.38;
+        filter: saturate(0.5) brightness(0.7);
+        transition:
+          transform var(--shrink, 280ms) cubic-bezier(0.34, 1.32, 0.6, 1),
+          opacity var(--shrink, 280ms) ease,
+          filter var(--shrink, 280ms) ease;
+        will-change: transform, opacity;
       }
       .yoyo-entity.is-latest .yoyo-shape {
-        transform: scale(1.18);
-        animation: yoyo-shape-pop 320ms cubic-bezier(0.34, 1.42, 0.6, 1);
+        transform: scale(1.46);
+        opacity: 1;
+        filter: none;
+        animation: yoyo-shape-pop var(--grow, 320ms) cubic-bezier(0.34, 1.42, 0.6, 1);
+      }
+      .yoyo-entity.is-latest .yoyo-syllable {
+        text-shadow:
+          0 0 12px rgba(255, 255, 255, 0.98),
+          0 0 24px rgba(255, 255, 255, 0.55),
+          0 2px 0 rgba(255, 255, 255, 0.95);
+      }
+      .yoyo-entity:not(.is-latest) .yoyo-shape {
+        animation: yoyo-past-fade 4000ms ease-in forwards;
+      }
+      @keyframes yoyo-past-fade {
+        from { opacity: 0.38; }
+        to { opacity: 0.05; }
       }
       @keyframes yoyo-shape-pop {
-        0% { transform: scale(0.9); }
-        62% { transform: scale(1.28); }
-        100% { transform: scale(1.18); }
+        0% { transform: scale(0.92); opacity: 0.85; }
+        62% { transform: scale(1.62); }
+        100% { transform: scale(1.46); opacity: 1; }
       }
 
       .yoyo-bubble {
@@ -619,19 +709,9 @@ window.__ModuleLoader__.load({
       .yoyo-control:focus-visible { outline: 2px solid #bdefff; outline-offset: 2px; }
       .yoyo-control svg { width: 19px; height: 19px; display: block; }
 
-      .yoyo-songs {
-        position: fixed;
-        top: 26px;
-        left: 25%;
-        transform: translateX(-50%);
-        z-index: 4;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 14px;
-        pointer-events: auto;
-      }
       .yoyo-song {
+        position: fixed;
+        z-index: 4;
         width: 58px;
         height: 58px;
         padding: 0;
@@ -640,12 +720,16 @@ window.__ModuleLoader__.load({
         border: 0;
         background: transparent;
         color: #ffe9a8;
-        cursor: pointer;
+        cursor: grab;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
         opacity: 0.58;
         filter: drop-shadow(0 0 10px rgba(150, 214, 255, 0.35));
         transition: opacity 200ms ease, transform 200ms ease, filter 200ms ease;
         -webkit-tap-highlight-color: transparent;
       }
+      .yoyo-song:active { cursor: grabbing; }
       .yoyo-song:hover { opacity: 0.92; transform: scale(1.06); }
       .yoyo-song:active { transform: scale(0.94); }
       .yoyo-song:focus-visible { outline: 2px solid #bdefff; outline-offset: 4px; border-radius: 12px; }
@@ -656,6 +740,38 @@ window.__ModuleLoader__.load({
         filter:
           drop-shadow(0 0 14px rgba(255, 240, 190, 0.85))
           drop-shadow(0 0 26px rgba(150, 214, 255, 0.55));
+      }
+
+      .yoyo-fountain {
+        position: fixed;
+        left: 22px;
+        bottom: 22px;
+        z-index: 4;
+        width: 56px;
+        height: 56px;
+        padding: 0;
+        display: grid;
+        place-items: center;
+        border: 0;
+        background: transparent;
+        color: #bfe9ff;
+        opacity: 0.55;
+        cursor: pointer;
+        filter: drop-shadow(0 0 10px rgba(140, 214, 255, 0.4));
+        transition: opacity 200ms ease, transform 200ms ease, filter 200ms ease;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .yoyo-fountain:hover { opacity: 0.92; transform: scale(1.06); }
+      .yoyo-fountain:active { transform: scale(0.94); }
+      .yoyo-fountain:focus-visible { outline: 2px solid #bdefff; outline-offset: 4px; border-radius: 12px; }
+      .yoyo-fountain svg { width: 44px; height: 44px; display: block; overflow: visible; }
+      .yoyo-fountain.is-on {
+        opacity: 1;
+        transform: scale(1.08);
+        color: #c8f6ff;
+        filter:
+          drop-shadow(0 0 14px rgba(120, 230, 255, 0.9))
+          drop-shadow(0 0 28px rgba(90, 180, 255, 0.5));
       }
       .yoyo-syllable {
         position: absolute;
@@ -748,6 +864,45 @@ window.__ModuleLoader__.load({
         font-size: 13px;
         color: rgba(206, 236, 255, 0.72);
         letter-spacing: 0.04em;
+      }
+      .yoyo-slider-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 10px;
+        font-size: 13px;
+        color: rgba(214, 238, 255, 0.78);
+      }
+      .yoyo-slider-row > span { min-width: 66px; }
+      .yoyo-slider-row > b {
+        min-width: 54px;
+        text-align: right;
+        font-weight: 650;
+        color: #dff7ff;
+      }
+      .yoyo-slider-row input[type='range'] {
+        flex: 1;
+        height: 4px;
+        margin: 0;
+        border-radius: 999px;
+        -webkit-appearance: none;
+        appearance: none;
+        background: linear-gradient(90deg, rgba(130, 210, 255, 0.85), rgba(120, 150, 255, 0.45));
+        outline: none;
+        cursor: pointer;
+      }
+      .yoyo-slider-row input[type='range']::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 35% 30%, #ffffff, #9fe6ff 58%, #4aa8ff);
+        box-shadow: 0 0 10px rgba(110, 200, 255, 0.8);
+        cursor: pointer;
+      }
+      .yoyo-slider-row input[type='range']:focus-visible {
+        outline: 2px solid #bdefff;
+        outline-offset: 3px;
       }
       .yoyo-stepper {
         display: flex;
@@ -923,9 +1078,10 @@ window.__ModuleLoader__.load({
         .yoyo-hourglass { right: 18px; bottom: 18px; width: 62px; height: 90px; }
         .yoyo-controls { top: 14px; right: 14px; gap: 8px; }
         .yoyo-control { width: 36px; height: 36px; }
-        .yoyo-songs { top: 14px; left: 25%; gap: 8px; }
         .yoyo-song { width: 44px; height: 44px; }
         .yoyo-song svg { width: 36px; height: 36px; }
+        .yoyo-fountain { left: 14px; bottom: 14px; width: 46px; height: 46px; }
+        .yoyo-fountain svg { width: 34px; height: 34px; }
         .yoyo-settings-backdrop { padding: 12px; }
         .yoyo-settings-card { padding: 18px; border-radius: 18px; }
         .yoyo-stepper { gap: 14px; }
@@ -1129,6 +1285,41 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function FountainIcon() {
+      return h(
+        'svg',
+        { viewBox: '0 0 24 24', 'aria-hidden': true },
+        h('path', {
+          d: 'M12 21V10',
+          stroke: 'rgba(190, 244, 255, 0.9)',
+          strokeWidth: 1.6,
+          strokeLinecap: 'round',
+        }),
+        h('path', {
+          d: 'M12 10C9.2 10 6.8 7.9 6.2 4.8',
+          stroke: 'rgba(170, 236, 255, 0.72)',
+          strokeWidth: 1.5,
+          strokeLinecap: 'round',
+          fill: 'none',
+        }),
+        h('path', {
+          d: 'M12 10c2.8 0 5.2-2.1 5.8-5.2',
+          stroke: 'rgba(170, 236, 255, 0.72)',
+          strokeWidth: 1.5,
+          strokeLinecap: 'round',
+          fill: 'none',
+        }),
+        h('circle', { cx: 6.2, cy: 4.4, r: 1.1, fill: 'rgba(210, 248, 255, 0.9)' }),
+        h('circle', { cx: 17.8, cy: 4.4, r: 1.1, fill: 'rgba(210, 248, 255, 0.9)' }),
+        h('path', {
+          d: 'M8.4 21h7.2',
+          stroke: 'rgba(170, 236, 255, 0.8)',
+          strokeWidth: 1.6,
+          strokeLinecap: 'round',
+        }),
+      );
+    }
+
     const SONG_ICONS = {
       star: StarIcon,
       santa: SantaIcon,
@@ -1265,12 +1456,19 @@ window.__ModuleLoader__.load({
       const [settingsError, setSettingsError] = useState('');
       const [runDuration, setRunDuration] = useState(DEFAULT_SETTINGS.minutes * 60000);
       const [song, setSong] = useState('');
+      const [songPositions, setSongPositions] = useState(readSongPositions);
+      const [fountain, setFountain] = useState(false);
 
       const modeRef = useRef('closed');
       const sessionRef = useRef(0);
       const sequenceRef = useRef(0);
       const songRef = useRef('');
       const songIndexRef = useRef(0);
+      const songPositionsRef = useRef(songPositions);
+      const songDragRef = useRef(null);
+      const songDragMovedRef = useRef(false);
+      const songTapAtRef = useRef(0);
+      const fountainRef = useRef(false);
       const timerStartedRef = useRef(false);
       const settingsOpenRef = useRef(false);
       const settingsRef = useRef(settings);
@@ -1559,21 +1757,22 @@ window.__ModuleLoader__.load({
       }, []);
 
       const spawnEntity = useCallback(
-        (x, y, syllable) => {
+        (x, y, syllable, variety) => {
           if (modeRef.current !== 'play' || settingsOpenRef.current) return;
           sequenceRef.current += 1;
-          const kind = syllable
-            ? pick(['bubble', 'square', 'fish', 'star'])
-            : Math.random() < 0.55
-              ? 'bubble'
-              : 'fish';
+          const kind =
+            syllable || variety
+              ? pick(['bubble', 'square', 'fish', 'star'])
+              : Math.random() < 0.55
+                ? 'bubble'
+                : 'fish';
           let entity;
           if (kind === 'bubble') {
             entity = makeBubble(x, y, sequenceRef.current, syllable ? rand(66, 94) : 0);
           } else if (kind === 'square') {
-            entity = makeSquare(x, y, sequenceRef.current, rand(66, 96));
+            entity = makeSquare(x, y, sequenceRef.current, syllable ? rand(66, 96) : 0);
           } else if (kind === 'star') {
-            entity = makeStar(x, y, sequenceRef.current, rand(62, 92));
+            entity = makeStar(x, y, sequenceRef.current, syllable ? rand(62, 92) : 0);
           } else {
             entity = makeFish(x, y, sequenceRef.current);
           }
@@ -1601,23 +1800,130 @@ window.__ModuleLoader__.load({
           const index = songIndexRef.current % tune.notes.length;
           songIndexRef.current += 1;
           const [midi, beats, syllable] = tune.notes[index];
-          spawnEntity(x, y, syllable);
+          let spawnX = x;
+          let spawnY = y;
+          if (fountainRef.current) {
+            // 选歌 + 喷泉：音符越高，元素弹得越高（按这首歌自己的音域铺满屏高）
+            let low = Infinity;
+            let high = -Infinity;
+            for (const note of tune.notes) {
+              if (note[0] < low) low = note[0];
+              if (note[0] > high) high = note[0];
+            }
+            const frac = high > low ? (midi - low) / (high - low) : 0.5;
+            const top = 90;
+            const bottom = Math.max(top + 60, window.innerHeight - 150);
+            spawnX = clamp(x, 40, Math.max(40, window.innerWidth - 40));
+            spawnY = bottom - frac * (bottom - top);
+          }
+          spawnEntity(spawnX, spawnY, syllable);
           playNote(midi, (beats * 60) / tune.bpm);
           return true;
         },
         [playNote, spawnEntity],
       );
 
-      const chooseSong = useCallback(
-        (id) => {
-          const next = songRef.current === id ? '' : id;
-          songRef.current = next;
-          songIndexRef.current = 0;
-          setSong(next);
-          if (next) unlockAudio();
+      /** 音乐喷泉：点的位置越高，出来的音越高（5 档） */
+      const singFountain = useCallback(
+        (x, y) => {
+          if (!fountainRef.current) return false;
+          const span = Math.max(1, window.innerHeight - 80);
+          const band = clamp(Math.floor(((y - 40) / span) * 5), 0, 4);
+          const level = 5 - band;
+          spawnEntity(x, y, String(level), true);
+          playNote(FOUNTAIN_NOTES[level - 1], 0.5);
+          return true;
         },
-        [unlockAudio],
+        [playNote, spawnEntity],
       );
+
+      const chooseSong = useCallback((id) => {
+        const next = songRef.current === id ? '' : id;
+        songRef.current = next;
+        songIndexRef.current = 0;
+        setSong(next);
+        if (next) unlockAudio();
+      }, [unlockAudio]);
+
+      const toggleFountain = useCallback(() => {
+        const next = !fountainRef.current;
+        fountainRef.current = next;
+        setFountain(next);
+        unlockAudio();
+      }, [unlockAudio]);
+
+      const startSongDrag = useCallback((event, id) => {
+        event.stopPropagation();
+        const rect = event.currentTarget.getBoundingClientRect();
+        songDragRef.current = {
+          id,
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          baseX: rect.left,
+          baseY: rect.top,
+        };
+        songDragMovedRef.current = false;
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          /* capture is optional */
+        }
+      }, []);
+
+      const moveSongDrag = useCallback((event) => {
+        const drag = songDragRef.current;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        const dx = event.clientX - drag.startX;
+        const dy = event.clientY - drag.startY;
+        if (!songDragMovedRef.current) {
+          if (Math.hypot(dx, dy) < 6) return;
+          songDragMovedRef.current = true;
+        }
+        const next = {
+          x: clamp(Math.round(drag.baseX + dx), 4, Math.max(4, window.innerWidth - 62)),
+          y: clamp(Math.round(drag.baseY + dy), 4, Math.max(4, window.innerHeight - 62)),
+        };
+        songPositionsRef.current = { ...songPositionsRef.current, [drag.id]: next };
+        setSongPositions(songPositionsRef.current);
+      }, []);
+
+      const endSongDrag = useCallback(
+        (event) => {
+          const drag = songDragRef.current;
+          songDragRef.current = null;
+          if (!drag) return;
+          try {
+            event.currentTarget.releasePointerCapture?.(drag.pointerId);
+          } catch {
+            /* ignore */
+          }
+          if (songDragMovedRef.current) {
+            saveSongPositions(songPositionsRef.current);
+          } else {
+            // 没移动 = 点选；随后的 click 会被这个时间戳挡掉，不会重复触发
+            chooseSong(drag.id);
+          }
+          songTapAtRef.current = Date.now();
+          songDragMovedRef.current = false;
+        },
+        [chooseSong],
+      );
+
+      useEffect(() => {
+        const map = songPositionsRef.current;
+        const ids = Object.keys(map);
+        if (!ids.length) return;
+        const next = { ...map };
+        for (const id of ids) {
+          next[id] = {
+            x: clamp(map[id].x, 4, Math.max(4, window.innerWidth - 62)),
+            y: clamp(map[id].y, 4, Math.max(4, window.innerHeight - 62)),
+          };
+        }
+        songPositionsRef.current = next;
+        setSongPositions(next);
+      }, []);
 
       const close = useCallback(() => {
         sessionRef.current += 1;
@@ -1842,7 +2148,7 @@ window.__ModuleLoader__.load({
       }, [stopPreview, unlockAudio]);
 
       const openSettings = useCallback(() => {
-        if (modeRef.current !== 'play' || timerStartedRef.current) return;
+        if (modeRef.current !== 'play') return;
         unlockAudio();
         settingsOpenRef.current = true;
         setSettingsOpen(true);
@@ -1925,6 +2231,8 @@ window.__ModuleLoader__.load({
           updateSettings({
             minutes: DEFAULT_SETTINGS.minutes,
             reminder: DEFAULT_SETTINGS.reminder,
+            growMs: DEFAULT_SETTINGS.growMs,
+            shrinkMs: DEFAULT_SETTINGS.shrinkMs,
           })
         ) {
           setSettingsError('');
@@ -1938,11 +2246,11 @@ window.__ModuleLoader__.load({
           event.preventDefault();
           unlockAudio();
           startTimer();
-          if (!singNext(event.clientX, event.clientY)) {
-            spawnEntity(event.clientX, event.clientY);
-          }
+          if (singNext(event.clientX, event.clientY)) return;
+          if (singFountain(event.clientX, event.clientY)) return;
+          spawnEntity(event.clientX, event.clientY);
         },
-        [singNext, spawnEntity, startTimer, unlockAudio],
+        [singFountain, singNext, spawnEntity, startTimer, unlockAudio],
       );
 
       useEffect(() => {
@@ -1981,7 +2289,9 @@ window.__ModuleLoader__.load({
           startTimer();
           const keyX = rand(window.innerWidth * 0.12, window.innerWidth * 0.88);
           const keyY = rand(window.innerHeight * 0.3, window.innerHeight * 0.82);
-          if (!singNext(keyX, keyY)) spawnEntity(keyX, keyY);
+          if (singNext(keyX, keyY)) return;
+          if (singFountain(keyX, keyY)) return;
+          spawnEntity(keyX, keyY);
         };
         const onKeyUp = (event) => {
           if (event.key === 'Escape' && escHoldRef.current) {
@@ -2007,7 +2317,7 @@ window.__ModuleLoader__.load({
             escHoldRef.current = 0;
           }
         };
-      }, [mode, close, closeSettings, singNext, spawnEntity, startTimer, unlockAudio]);
+      }, [mode, close, closeSettings, singFountain, singNext, spawnEntity, startTimer, unlockAudio]);
 
       useEffect(() => {
         return () => {
@@ -2110,6 +2420,8 @@ window.__ModuleLoader__.load({
                         width: px(entity.width),
                         height: px(entity.height),
                         '--dur': entity.duration + 'ms',
+                        '--grow': settings.growMs + 'ms',
+                        '--shrink': settings.shrinkMs + 'ms',
                         '--fx1': px(entity.fx1),
                         '--fy1': px(entity.fy1),
                         '--fx2': px(entity.fx2),
@@ -2124,6 +2436,8 @@ window.__ModuleLoader__.load({
                         height: px(entity.size),
                         '--hue': entity.hue,
                         '--dur': entity.duration + 'ms',
+                        '--grow': settings.growMs + 'ms',
+                        '--shrink': settings.shrinkMs + 'ms',
                         '--dx1': px(entity.dx1),
                         '--dy1': px(entity.dy1),
                         '--dx2': px(entity.dx2),
@@ -2200,22 +2514,26 @@ window.__ModuleLoader__.load({
               timerStarted ? h(Hourglass, { durationMs: runDuration }) : null,
               mode === 'play'
                 ? h(
-                    'div',
-                    {
-                      className: 'yoyo-songs',
-                      role: 'group',
-                      'aria-label': tr('songHint'),
-                      onPointerDown: (event) => event.stopPropagation(),
-                    },
-                    SONG_IDS.map((id) => {
+                    React.Fragment,
+                    null,
+                    SONG_IDS.map((id, index) => {
                       const Icon = SONG_ICONS[id];
+                      const pos = songPositions[id] || defaultSongPos(index);
                       return h(
                         'button',
                         {
                           key: id,
                           type: 'button',
                           className: 'yoyo-song' + (song === id ? ' is-on' : ''),
-                          onClick: () => chooseSong(id),
+                          style: { left: px(pos.x), top: px(pos.y) },
+                          onPointerDown: (event) => startSongDrag(event, id),
+                          onPointerMove: moveSongDrag,
+                          onPointerUp: endSongDrag,
+                          onPointerCancel: endSongDrag,
+                          onClick: () => {
+                            if (Date.now() - songTapAtRef.current < 500) return;
+                            chooseSong(id);
+                          },
                           'aria-label': tr(id + 'Song'),
                           'aria-pressed': song === id,
                           title: tr(id + 'Song'),
@@ -2225,24 +2543,37 @@ window.__ModuleLoader__.load({
                     }),
                   )
                 : null,
+              mode === 'play'
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'yoyo-fountain' + (fountain ? ' is-on' : ''),
+                      onClick: toggleFountain,
+                      onPointerDown: (event) => event.stopPropagation(),
+                      'aria-label': tr('fountain'),
+                      'aria-pressed': fountain,
+                      title: tr('fountain'),
+                    },
+                    h(FountainIcon),
+                  )
+                : null,
               h(
                 'div',
                 {
                   className: 'yoyo-controls',
                   onPointerDown: (event) => event.stopPropagation(),
                 },
-                !timerStarted
-                  ? h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'yoyo-control',
-                        onClick: openSettings,
-                        'aria-label': tr('settings'),
-                      },
-                      h(SettingsIcon),
-                    )
-                  : null,
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'yoyo-control',
+                    onClick: openSettings,
+                    'aria-label': tr('settings'),
+                  },
+                  h(SettingsIcon),
+                ),
                 h(
                   'button',
                   {
@@ -2323,7 +2654,7 @@ window.__ModuleLoader__.load({
                             '+',
                           ),
                         ),
-                        h('div', { className: 'yoyo-hint' }, tr('minutesHint')),
+                        h('div', { className: 'yoyo-hint' }, tr(timerStarted ? 'minutesHintRunning' : 'minutesHint')),
                       ),
                       h(
                         'div',
@@ -2389,6 +2720,44 @@ window.__ModuleLoader__.load({
                               ),
                             )
                           : null,
+                      ),
+                      h(
+                        'div',
+                        { className: 'yoyo-settings-section' },
+                        h('div', { className: 'yoyo-settings-label' }, tr('animSpeed')),
+                        h(
+                          'div',
+                          { className: 'yoyo-slider-row' },
+                          h('span', null, tr('growSpeed')),
+                          h('input', {
+                            type: 'range',
+                            min: 80,
+                            max: 900,
+                            step: 20,
+                            value: settings.growMs,
+                            'aria-label': tr('growSpeed'),
+                            onChange: (event) =>
+                              updateSettings({ growMs: Number(event.target.value) }),
+                          }),
+                          h('b', null, settings.growMs + 'ms'),
+                        ),
+                        h(
+                          'div',
+                          { className: 'yoyo-slider-row' },
+                          h('span', null, tr('shrinkSpeed')),
+                          h('input', {
+                            type: 'range',
+                            min: 80,
+                            max: 1200,
+                            step: 20,
+                            value: settings.shrinkMs,
+                            'aria-label': tr('shrinkSpeed'),
+                            onChange: (event) =>
+                              updateSettings({ shrinkMs: Number(event.target.value) }),
+                          }),
+                          h('b', null, settings.shrinkMs + 'ms'),
+                        ),
+                        h('div', { className: 'yoyo-hint' }, tr('animHint')),
                       ),
                       settingsError
                         ? h('div', { className: 'yoyo-error' }, tr(settingsError))

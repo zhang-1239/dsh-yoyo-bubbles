@@ -1,6 +1,6 @@
 {
   "name": "@zhangxij/dsh-yoyo-bubbles",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "深蓝色全屏泡泡乐园：轻触即冒出彩色泡泡或小鱼，可设 1–15 分钟游玩时长，到点播放温柔提示音。纯客户端、不联网、不上传。",
   "private": false,
   "type": "module",
