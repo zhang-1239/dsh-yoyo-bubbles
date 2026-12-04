@@ -101,6 +101,9 @@ window.__ModuleLoader__.load({
       customAudio: '',
       growMs: 320,
       shrinkMs: 280,
+      jetWidth: 8,
+      jetSoftness: 5,
+      jetHeight: 33,
     });
     const SONGS_POS_KEY = 'yoyo-bubbles:songs-pos:v2';
     /** 音乐喷泉：5 档高度对应 5 个音，1 = 最下面、5 = 最上面 */
@@ -122,6 +125,25 @@ window.__ModuleLoader__.load({
         growSpeed: '当前放大',
         shrinkSpeed: '之前缩小',
         animHint: '数字越小越快，拖动即时生效',
+        water: '喷泉水柱',
+        waterWidth: '宽度',
+        waterSoftness: '柔和度',
+        waterHeight: '占屏高',
+        waterHint: '只影响喷泉模式里从水底喷出的水柱',
+        customSongs: '自定义歌（简谱）',
+        customHint: '谱子图片只作参考：插件不联网，没法自动识谱。把简谱数字和歌词粘进来，我解析成歌加进图标栏。',
+        chooseScore: '选择谱子图片',
+        jianpuPlaceholder: "简谱，例如 1 1 5 5 6 6 5 | 4 4 3 3 2 2 1（' 升八度、_ 降八度、#/b 升降半音、- 延长一拍、/ 半拍）",
+        songName: '歌名（可留空）',
+        lyricsPlaceholder: '歌词（可选，一个字对一个音）',
+        addSong: '添加这首歌',
+        remove: '删除',
+        customSongDefault: '我的歌',
+        keyLabel: '调号',
+        jianpuEmpty: '简谱是空的，先粘一段数字',
+        jianpuBad: '有个记号看不懂：只支持 1–7、\'、_、#、b、-、/ 和 0',
+        jianpuRange: '音高超出范围了，检查一下八度记号和升降号',
+        scoreUnreadable: '这张图片读不出来，换一张试试',
         openGarden: '打开泡泡乐园',
         minutes: '每次看几分钟',
         minuteUnit: '分钟',
@@ -158,6 +180,25 @@ window.__ModuleLoader__.load({
         growSpeed: 'Grow current',
         shrinkSpeed: 'Shrink past',
         animHint: 'Lower is faster; dragging applies live',
+        water: 'Fountain jets',
+        waterWidth: 'Width',
+        waterSoftness: 'Softness',
+        waterHeight: 'Screen height',
+        waterHint: 'Only affects the jets that rise from the water in fountain mode.',
+        customSongs: 'My own songs (jianpu)',
+        customHint: 'The score image is only a reference — the plugin is offline, so it cannot read music. Paste the jianpu numbers and lyrics, and I will turn them into a song in the picker.',
+        chooseScore: 'Choose score image',
+        jianpuPlaceholder: "Jianpu, e.g. 1 1 5 5 6 6 5 | 4 4 3 3 2 2 1  (' up an octave, _ down, #/b accidentals, - hold, / half)",
+        songName: 'Song name (optional)',
+        lyricsPlaceholder: 'Lyrics (optional, one character per note)',
+        addSong: 'Add this song',
+        remove: 'Remove',
+        customSongDefault: 'My song',
+        keyLabel: 'Key',
+        jianpuEmpty: 'The jianpu field is empty — paste some numbers first.',
+        jianpuBad: 'Unknown symbol: only 1–7, \', _, #, b, -, / and 0 are supported.',
+        jianpuRange: 'That note is out of range — check octave and accidental marks.',
+        scoreUnreadable: 'That image could not be read. Try another one.',
         openGarden: 'Open bubble garden',
         minutes: 'Play time',
         minuteUnit: 'min',
@@ -249,7 +290,25 @@ window.__ModuleLoader__.load({
         80,
         1200,
       );
-      return { minutes, reminder, customAudio, growMs, shrinkMs };
+      const widthRaw = Number(source.jetWidth);
+      const jetWidth = clamp(
+        Number.isFinite(widthRaw) ? Math.round(widthRaw) : DEFAULT_SETTINGS.jetWidth,
+        2,
+        24,
+      );
+      const softRaw = Number(source.jetSoftness);
+      const jetSoftness = clamp(
+        Number.isFinite(softRaw) ? Math.round(softRaw) : DEFAULT_SETTINGS.jetSoftness,
+        0,
+        14,
+      );
+      const heightRaw = Number(source.jetHeight);
+      const jetHeight = clamp(
+        Number.isFinite(heightRaw) ? Math.round(heightRaw) : DEFAULT_SETTINGS.jetHeight,
+        15,
+        60,
+      );
+      return { minutes, reminder, customAudio, growMs, shrinkMs, jetWidth, jetSoftness, jetHeight };
     }
 
     function defaultSongPos(index) {
@@ -270,9 +329,9 @@ window.__ModuleLoader__.load({
         if (!raw) return {};
         const data = JSON.parse(raw);
         const out = {};
-        for (const id of SONG_IDS) {
-          const x = Number(data?.[id]?.x);
-          const y = Number(data?.[id]?.y);
+        for (const [id, pos] of Object.entries(data || {})) {
+          const x = Number(pos?.x);
+          const y = Number(pos?.y);
           if (Number.isFinite(x) && Number.isFinite(y)) out[id] = { x, y };
         }
         return out;
@@ -286,6 +345,115 @@ window.__ModuleLoader__.load({
         window.localStorage.setItem(SONGS_POS_KEY, JSON.stringify(map));
       } catch {
         /* 存不下就算了，位置只在这次会话里有效 */
+      }
+    }
+
+    const CUSTOM_SONGS_KEY = 'yoyo-bubbles:custom-songs:v1';
+    const JIANPU_KEYS = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9 };
+
+    /** 一组水柱：主柱 + 1–2 根矮一点的陪衬，喷到设置里的屏幕高度比例 */
+    function buildJetSpecs(x, fraction, options) {
+      const baseWidth = clamp(Number(options?.width) || 8, 2, 24);
+      const softness = clamp(Number(options?.softness) || 0, 0, 14);
+      const heightPct = clamp(Number(options?.heightPct) || 33, 15, 60);
+      const maxHeight = Math.max(60, (window.innerHeight * heightPct) / 100);
+      const reach = Math.min(maxHeight, Math.max(40, maxHeight * fraction));
+      const count = 2 + (Math.random() < 0.5 ? 1 : 0);
+      const specs = [];
+      for (let i = 0; i < count; i += 1) {
+        const height = reach * (i === 0 ? 1 : rand(0.45, 0.78));
+        const drops = [];
+        const dropCount = 5 + Math.round(Math.random() * 3);
+        for (let d = 0; d < dropCount; d += 1) {
+          drops.push({
+            left: rand(8, 92),
+            size: rand(2, 5.5),
+            dx: rand(-12, 12),
+            delay: Math.round(rand(0, 260)),
+          });
+        }
+        specs.push({
+          x: clamp(x + (i === 0 ? rand(-4, 4) : rand(-26, 26)), 6, window.innerWidth - 6),
+          width: baseWidth * (i === 0 ? rand(0.9, 1.15) : rand(0.6, 0.95)),
+          height,
+          soft: softness,
+          drops,
+        });
+      }
+      return specs;
+    }
+
+    /**
+     * 解析简谱文本（1 = 调式主音）。空格 / 竖线 / 逗号分隔；
+     * `'` 升八度、`_` 降八度，`#` / `b` 升降半音，`-` 延长一拍，`/` 半拍，`0` 休止。
+     * 每个音默认 1 拍，字先记成音级数字，歌词后面再覆盖。
+     */
+    function parseJianpu(text, key) {
+      const offset = JIANPU_KEYS[key] ?? 0;
+      const cleaned = String(text || '')
+        .replace(/[|｜,，、;；]/g, ' ')
+        .replace(/[’‘]/g, "'")
+        .replace(/[\n\r\t]/g, ' ');
+      const tokens = cleaned.trim().split(/\s+/).filter(Boolean);
+      if (!tokens.length) return { error: 'jianpuEmpty' };
+      const notes = [];
+      let last = null;
+      for (const raw of tokens) {
+        if (/^-+$/.test(raw)) {
+          if (last) last[1] += raw.length;
+          continue;
+        }
+        if (raw === '0') {
+          last = null;
+          continue;
+        }
+        const match = raw.match(/^([#b]?)([1-7])(['_]*)(-*)(\/{0,2})$/);
+        if (!match) return { error: 'jianpuBad' };
+        const [, accidental, digit, octavePart, dashPart, slashPart] = match;
+        let midi = 60 + offset + [0, 2, 4, 5, 7, 9, 11][Number(digit) - 1];
+        for (const mark of octavePart) midi += mark === "'" ? 12 : -12;
+        if (accidental === '#') midi += 1;
+        if (accidental === 'b') midi -= 1;
+        if (midi < 24 || midi > 96) return { error: 'jianpuRange' };
+        let beats = 1;
+        if (dashPart) beats += dashPart.length;
+        if (slashPart) beats = slashPart.length >= 2 ? 0.25 : 0.5;
+        last = [midi, beats, digit];
+        notes.push(last);
+      }
+      if (!notes.length) return { error: 'jianpuEmpty' };
+      return { notes };
+    }
+
+    function readCustomSongs() {
+      try {
+        const raw = window.localStorage.getItem(CUSTOM_SONGS_KEY);
+        const list = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(list)) return [];
+        return list
+          .filter((item) => item && typeof item.id === 'string' && Array.isArray(item.notes) && item.notes.length)
+          .map((item) => ({
+            id: item.id,
+            name: String(item.name || '我的歌').slice(0, 20),
+            notes: item.notes
+              .filter((note) => Array.isArray(note) && note.length >= 2)
+              .map((note) => [
+                clamp(Math.round(Number(note[0]) || 60), 24, 96),
+                clamp(Number(note[1]) || 1, 0.2, 8),
+                String(note[2] || '·').slice(0, 2),
+              ]),
+          }))
+          .filter((item) => item.notes.length);
+      } catch {
+        return [];
+      }
+    }
+
+    function saveCustomSongs(list) {
+      try {
+        window.localStorage.setItem(CUSTOM_SONGS_KEY, JSON.stringify(list));
+      } catch {
+        /* 存不下就算了 */
       }
     }
 
@@ -330,12 +498,6 @@ window.__ModuleLoader__.load({
         dx4: dx,
         dy4: dy,
       };
-    }
-
-    function makeSquare(x, y, id, size) {
-      const entity = makeBubble(x, y, id, size);
-      entity.kind = 'square';
-      return entity;
     }
 
     function makeStar(x, y, id, size) {
@@ -555,30 +717,6 @@ window.__ModuleLoader__.load({
         transform: rotate(-32deg);
         filter: blur(1px);
       }
-      .yoyo-square {
-        border-radius: 26%;
-        background:
-          radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.96) 0 5%, rgba(255, 255, 255, 0.32) 12%, transparent 30%),
-          radial-gradient(circle at 70% 78%, hsla(var(--hue), 100%, 80%, 0.5) 0%, transparent 50%),
-          radial-gradient(circle at 46% 40%, hsla(var(--hue), 96%, 84%, 0.2) 0%, hsla(var(--hue), 96%, 68%, 0.32) 58%, hsla(var(--hue), 92%, 58%, 0.5) 88%, hsla(var(--hue), 92%, 74%, 0.75) 100%);
-        border: 1.5px solid hsla(var(--hue), 100%, 88%, 0.7);
-        box-shadow:
-          inset -6px -8px 16px hsla(var(--hue), 90%, 50%, 0.16),
-          inset 5px 7px 14px rgba(255, 255, 255, 0.3),
-          0 0 20px hsla(var(--hue), 100%, 72%, 0.36);
-      }
-      .yoyo-square::before {
-        content: '';
-        position: absolute;
-        left: 21%;
-        top: 15%;
-        width: 26%;
-        height: 12%;
-        border-radius: 50%;
-        background: rgba(255, 255, 255, 0.86);
-        filter: blur(1px);
-        transform: rotate(-28deg);
-      }
       .yoyo-star-shape {
         clip-path: polygon(50% 1%, 61.8% 36.6%, 98% 36.6%, 68.8% 58%, 79.4% 92.6%, 50% 71.2%, 20.6% 92.6%, 31.2% 58%, 2% 36.6%, 38.2% 36.6%);
         background:
@@ -616,6 +754,125 @@ window.__ModuleLoader__.load({
       @keyframes yoyo-fish-bob {
         from { transform: translateY(-5px) rotate(-1.6deg); }
         to { transform: translateY(5px) rotate(1.6deg); }
+      }
+
+      .yoyo-water {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 12vh;
+        z-index: 1;
+        pointer-events: none;
+        overflow: hidden;
+        background: linear-gradient(
+          to top,
+          rgba(56, 148, 214, 0.55) 0%,
+          rgba(84, 186, 240, 0.26) 45%,
+          rgba(140, 220, 255, 0) 100%
+        );
+      }
+      .yoyo-water::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        height: 2px;
+        background: linear-gradient(90deg, transparent, rgba(200, 244, 255, 0.6), transparent);
+      }
+      .yoyo-water-ripple {
+        position: absolute;
+        left: -25%;
+        right: -25%;
+        top: 22%;
+        height: 70%;
+        background:
+          radial-gradient(58% 46% at 18% 42%, rgba(226, 250, 255, 0.34), transparent 72%),
+          radial-gradient(52% 42% at 58% 58%, rgba(198, 242, 255, 0.28), transparent 72%),
+          radial-gradient(46% 40% at 86% 40%, rgba(226, 250, 255, 0.22), transparent 72%);
+        animation: yoyo-water-drift 8s ease-in-out infinite alternate;
+      }
+      .yoyo-water-ripple-b {
+        top: 38%;
+        opacity: 0.75;
+        animation-duration: 12s;
+        animation-direction: alternate-reverse;
+      }
+      @keyframes yoyo-water-drift {
+        from { transform: translate3d(-3%, 0, 0) scaleY(0.92); }
+        to { transform: translate3d(3%, 2%, 0) scaleY(1.08); }
+      }
+
+      .yoyo-jet {
+        position: absolute;
+        bottom: 0;
+        z-index: 3;
+        pointer-events: none;
+        transform-origin: bottom center;
+      }
+      .yoyo-jet-mist {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 100%;
+        border-radius: 48% 48% 4px 4px / 26% 26% 0 0;
+        background: linear-gradient(
+          to top,
+          rgba(96, 196, 255, 0.5),
+          rgba(160, 230, 255, 0.34) 45%,
+          rgba(220, 248, 255, 0.12) 80%,
+          rgba(255, 255, 255, 0)
+        );
+        filter: blur(var(--soft, 4px));
+        mix-blend-mode: screen;
+        animation: yoyo-jet-mist 1150ms cubic-bezier(0.22, 0.9, 0.3, 1) forwards;
+      }
+      .yoyo-jet-drop {
+        position: absolute;
+        bottom: 0;
+        left: var(--left, 50%);
+        width: var(--size, 4px);
+        height: calc(var(--size, 4px) * 1.35);
+        border-radius: 50% 50% 46% 46%;
+        background: radial-gradient(
+          circle at 38% 28%,
+          rgba(255, 255, 255, 0.95),
+          rgba(150, 230, 255, 0.6) 55%,
+          rgba(120, 205, 255, 0.1) 100%
+        );
+        box-shadow: 0 0 6px rgba(160, 236, 255, 0.7);
+        opacity: 0;
+        animation: yoyo-jet-drop 1150ms cubic-bezier(0.2, 0.7, 0.4, 1) var(--delay, 0ms) forwards;
+        will-change: transform, opacity;
+      }
+      .yoyo-jet-splash {
+        position: absolute;
+        left: 50%;
+        bottom: -2px;
+        width: 26px;
+        height: 8px;
+        margin-left: -13px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(226, 250, 255, 0.75), rgba(120, 210, 255, 0) 70%);
+        animation: yoyo-jet-splash 1150ms ease-out forwards;
+      }
+      @keyframes yoyo-jet-mist {
+        0% { transform: scaleY(0.06) scaleX(0.7); opacity: 0; }
+        22% { opacity: 0.85; }
+        62% { transform: scaleY(1) scaleX(1); opacity: 0.7; }
+        100% { transform: scaleY(1.02) scaleX(1.18); opacity: 0; }
+      }
+      @keyframes yoyo-jet-drop {
+        0% { transform: translate3d(0, 0, 0) scale(0.5); opacity: 0; }
+        18% { opacity: 0.95; }
+        70% { opacity: 0.85; }
+        100% { transform: translate3d(var(--dx, 0px), calc(-1 * var(--h, 60px)), 0) scale(0.9); opacity: 0; }
+      }
+      @keyframes yoyo-jet-splash {
+        0% { transform: scale(0.4); opacity: 0.9; }
+        100% { transform: scale(2.4); opacity: 0; }
       }
 
       .yoyo-hourglass {
@@ -999,6 +1256,8 @@ window.__ModuleLoader__.load({
         background: rgba(2, 12, 26, 0.3);
       }
       .yoyo-custom-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+      .yoyo-custom-row .yoyo-select { width: auto; flex: 1; min-width: 96px; margin-top: 0; }
+      .yoyo-custom-row .yoyo-file { margin-top: 0; }
       .yoyo-file {
         display: inline-flex;
         align-items: center;
@@ -1014,6 +1273,44 @@ window.__ModuleLoader__.load({
       }
       .yoyo-file:hover { background: rgba(70, 190, 255, 0.24); }
       .yoyo-file-input { display: none; }
+      .yoyo-input,
+      .yoyo-textarea,
+      .yoyo-select {
+        width: 100%;
+        margin-top: 10px;
+        padding: 9px 11px;
+        border-radius: 11px;
+        border: 1px solid rgba(150, 225, 255, 0.2);
+        background: rgba(3, 16, 33, 0.5);
+        color: #eaf8ff;
+        font: inherit;
+        font-size: 13px;
+      }
+      .yoyo-textarea { min-height: 64px; resize: vertical; line-height: 1.5; }
+      .yoyo-input::placeholder,
+      .yoyo-textarea::placeholder { color: rgba(190, 220, 245, 0.4); }
+      .yoyo-score-thumb {
+        display: block;
+        margin-top: 10px;
+        max-width: 100%;
+        max-height: 150px;
+        border-radius: 10px;
+        border: 1px solid rgba(150, 225, 255, 0.25);
+        object-fit: contain;
+        background: rgba(0, 0, 0, 0.22);
+      }
+      .yoyo-custom-list { margin-top: 12px; display: grid; gap: 6px; }
+      .yoyo-custom-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: rgba(3, 16, 33, 0.4);
+        font-size: 13px;
+        color: #d9f2ff;
+      }
       .yoyo-preview {
         display: inline-flex;
         align-items: center;
@@ -1320,6 +1617,23 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function NoteIcon() {
+      return h(
+        'svg',
+        { viewBox: '0 0 24 24', 'aria-hidden': true },
+        h('path', {
+          d: 'M9.4 18.2V6.4l9.2-2.1v11.6',
+          stroke: 'rgba(198, 242, 255, 0.9)',
+          strokeWidth: 1.6,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          fill: 'none',
+        }),
+        h('ellipse', { cx: 7.1, cy: 18.4, rx: 2.7, ry: 2.1, fill: 'rgba(198, 242, 255, 0.88)' }),
+        h('ellipse', { cx: 16.3, cy: 16.2, rx: 2.7, ry: 2.1, fill: 'rgba(198, 242, 255, 0.88)' }),
+      );
+    }
+
     const SONG_ICONS = {
       star: StarIcon,
       santa: SantaIcon,
@@ -1458,6 +1772,11 @@ window.__ModuleLoader__.load({
       const [song, setSong] = useState('');
       const [songPositions, setSongPositions] = useState(readSongPositions);
       const [fountain, setFountain] = useState(false);
+      const [customSongs, setCustomSongs] = useState(readCustomSongs);
+      const [scorePreview, setScorePreview] = useState('');
+      const [scoreError, setScoreError] = useState('');
+      const [draft, setDraft] = useState({ name: '', jianpu: '', lyrics: '', key: 'C' });
+      const [jetTick, setJetTick] = useState(0);
 
       const modeRef = useRef('closed');
       const sessionRef = useRef(0);
@@ -1469,6 +1788,9 @@ window.__ModuleLoader__.load({
       const songDragMovedRef = useRef(false);
       const songTapAtRef = useRef(0);
       const fountainRef = useRef(false);
+      const scoreInputRef = useRef(null);
+      const tunesRef = useRef(SONGS);
+      const jetsRef = useRef([]);
       const timerStartedRef = useRef(false);
       const settingsOpenRef = useRef(false);
       const settingsRef = useRef(settings);
@@ -1500,6 +1822,29 @@ window.__ModuleLoader__.load({
           return value && value !== key ? value : DICTS.zh[key] || key;
         },
         [t],
+      );
+
+      const allSongs = useMemo(() => {
+        const map = { ...SONGS };
+        for (const item of customSongs) {
+          map[item.id] = { bpm: 100, notes: item.notes };
+        }
+        return map;
+      }, [customSongs]);
+      // 直接同步到 ref，保证“刚加完就点”也能立刻按新歌走
+      tunesRef.current = allSongs;
+
+      const songIds = useMemo(
+        () => [...SONG_IDS, ...customSongs.map((item) => item.id)],
+        [customSongs],
+      );
+
+      const songLabel = useCallback(
+        (id) => {
+          const custom = customSongs.find((item) => item.id === id);
+          return custom ? custom.name : tr(id + 'Song');
+        },
+        [customSongs, tr],
       );
 
       const stars = useMemo(() => {
@@ -1762,15 +2107,13 @@ window.__ModuleLoader__.load({
           sequenceRef.current += 1;
           const kind =
             syllable || variety
-              ? pick(['bubble', 'square', 'fish', 'star'])
+              ? pick(['bubble', 'fish', 'star'])
               : Math.random() < 0.55
                 ? 'bubble'
                 : 'fish';
           let entity;
           if (kind === 'bubble') {
             entity = makeBubble(x, y, sequenceRef.current, syllable ? rand(66, 94) : 0);
-          } else if (kind === 'square') {
-            entity = makeSquare(x, y, sequenceRef.current, syllable ? rand(66, 96) : 0);
           } else if (kind === 'star') {
             entity = makeStar(x, y, sequenceRef.current, syllable ? rand(62, 92) : 0);
           } else {
@@ -1793,34 +2136,59 @@ window.__ModuleLoader__.load({
         [playPop],
       );
 
+      const spawnJets = useCallback((x, fraction) => {
+        const current = settingsRef.current;
+        const specs = buildJetSpecs(x, fraction, {
+          width: current.jetWidth,
+          softness: current.jetSoftness,
+          heightPct: current.jetHeight,
+        });
+        const stamp = Date.now().toString(36);
+        const jets = specs.map((spec, index) => ({
+          ...spec,
+          id: stamp + '-' + index + '-' + Math.random().toString(36).slice(2, 5),
+        }));
+        jetsRef.current = jetsRef.current.concat(jets).slice(-24);
+        setJetTick((value) => value + 1);
+        window.setTimeout(() => {
+          const ids = new Set(jets.map((jet) => jet.id));
+          jetsRef.current = jetsRef.current.filter((jet) => !ids.has(jet.id));
+          setJetTick((value) => value + 1);
+        }, 1200);
+      }, []);
+
       const singNext = useCallback(
         (x, y) => {
-          const tune = SONGS[songRef.current];
+          const tune = tunesRef.current[songRef.current];
           if (!tune) return false;
           const index = songIndexRef.current % tune.notes.length;
           songIndexRef.current += 1;
           const [midi, beats, syllable] = tune.notes[index];
           let spawnX = x;
           let spawnY = y;
+          let pitchFraction = 0;
           if (fountainRef.current) {
-            // 选歌 + 喷泉：音符越高，元素弹得越高（按这首歌自己的音域铺满屏高）
+            // 选歌 + 喷泉：音符越高，元素弹得越高、水柱喷得越高
             let low = Infinity;
             let high = -Infinity;
             for (const note of tune.notes) {
               if (note[0] < low) low = note[0];
               if (note[0] > high) high = note[0];
             }
-            const frac = high > low ? (midi - low) / (high - low) : 0.5;
+            pitchFraction = high > low ? (midi - low) / (high - low) : 0.5;
             const top = 90;
             const bottom = Math.max(top + 60, window.innerHeight - 150);
             spawnX = clamp(x, 40, Math.max(40, window.innerWidth - 40));
-            spawnY = bottom - frac * (bottom - top);
+            spawnY = bottom - pitchFraction * (bottom - top);
           }
           spawnEntity(spawnX, spawnY, syllable);
+          if (fountainRef.current) {
+            spawnJets(spawnX, 0.3 + 0.7 * pitchFraction);
+          }
           playNote(midi, (beats * 60) / tune.bpm);
           return true;
         },
-        [playNote, spawnEntity],
+        [playNote, spawnEntity, spawnJets],
       );
 
       /** 音乐喷泉：点的位置越高，出来的音越高（5 档） */
@@ -1831,10 +2199,11 @@ window.__ModuleLoader__.load({
           const band = clamp(Math.floor(((y - 40) / span) * 5), 0, 4);
           const level = 5 - band;
           spawnEntity(x, y, String(level), true);
+          spawnJets(x, 0.25 + 0.75 * ((level - 1) / 4));
           playNote(FOUNTAIN_NOTES[level - 1], 0.5);
           return true;
         },
-        [playNote, spawnEntity],
+        [playNote, spawnEntity, spawnJets],
       );
 
       const chooseSong = useCallback((id) => {
@@ -1851,6 +2220,71 @@ window.__ModuleLoader__.load({
         setFountain(next);
         unlockAudio();
       }, [unlockAudio]);
+
+      const handleScoreFile = useCallback((event) => {
+        const file = event.target.files && event.target.files[0];
+        try {
+          event.target.value = '';
+        } catch {
+          /* 允许再次选择同一个文件 */
+        }
+        if (!file) return;
+        try {
+          const url = URL.createObjectURL(file);
+          setScorePreview((previous) => {
+            if (previous) URL.revokeObjectURL(previous);
+            return url;
+          });
+          setScoreError('');
+        } catch {
+          setScoreError('scoreUnreadable');
+        }
+      }, []);
+
+      const addCustomSong = useCallback(() => {
+        const parsed = parseJianpu(draft.jianpu, draft.key);
+        if (parsed.error) {
+          setScoreError(parsed.error);
+          return;
+        }
+        const chars = String(draft.lyrics || '').replace(/\s+/g, '').split('');
+        const notes = parsed.notes.map((note, index) => [
+          note[0],
+          note[1],
+          chars[index] || note[2] || '·',
+        ]);
+        const name = String(draft.name || '').trim().slice(0, 20) || tr('customSongDefault');
+        const id = 'custom-' + Date.now().toString(36);
+        const next = [...customSongs, { id, name, notes }].slice(-8);
+        setCustomSongs(next);
+        saveCustomSongs(next);
+        songIndexRef.current = 0;
+        songRef.current = id;
+        setSong(id);
+        setDraft({ name: '', jianpu: '', lyrics: '', key: draft.key });
+        setScoreError('');
+      }, [customSongs, draft, tr]);
+
+      const removeCustomSong = useCallback(
+        (id) => {
+          const next = customSongs.filter((item) => item.id !== id);
+          setCustomSongs(next);
+          saveCustomSongs(next);
+          setSongPositions((previous) => {
+            if (!previous[id]) return previous;
+            const copy = { ...previous };
+            delete copy[id];
+            songPositionsRef.current = copy;
+            saveSongPositions(copy);
+            return copy;
+          });
+          if (songRef.current === id) {
+            songRef.current = '';
+            setSong('');
+          }
+        },
+        [customSongs],
+      );
 
       const startSongDrag = useCallback((event, id) => {
         event.stopPropagation();
@@ -2233,6 +2667,9 @@ window.__ModuleLoader__.load({
             reminder: DEFAULT_SETTINGS.reminder,
             growMs: DEFAULT_SETTINGS.growMs,
             shrinkMs: DEFAULT_SETTINGS.shrinkMs,
+            jetWidth: DEFAULT_SETTINGS.jetWidth,
+            jetSoftness: DEFAULT_SETTINGS.jetSoftness,
+            jetHeight: DEFAULT_SETTINGS.jetHeight,
           })
         ) {
           setSettingsError('');
@@ -2448,13 +2885,11 @@ window.__ModuleLoader__.load({
                         '--dy4': px(entity.dy4),
                       };
                   const shapeClass =
-                    entity.kind === 'square'
-                      ? 'yoyo-square'
-                      : entity.kind === 'star'
-                        ? 'yoyo-star-shape'
-                        : isFish
-                          ? 'yoyo-fish-swim'
-                          : 'yoyo-bubble';
+                    entity.kind === 'star'
+                      ? 'yoyo-star-shape'
+                      : isFish
+                        ? 'yoyo-fish-swim'
+                        : 'yoyo-bubble';
                   const label = entity.text
                     ? h(
                         'span',
@@ -2511,13 +2946,52 @@ window.__ModuleLoader__.load({
                   );
                 }),
               ),
+              fountain
+                ? h(
+                    'div',
+                    { className: 'yoyo-water', 'aria-hidden': true },
+                    h('span', { className: 'yoyo-water-ripple' }),
+                    h('span', { className: 'yoyo-water-ripple yoyo-water-ripple-b' }),
+                  )
+                : null,
+              jetsRef.current.map((jet) =>
+                h(
+                  'div',
+                  {
+                    key: jet.id,
+                    className: 'yoyo-jet',
+                    style: {
+                      left: px(jet.x),
+                      width: px(jet.width),
+                      height: px(jet.height),
+                      '--soft': px(jet.soft || 0),
+                      '--h': px(jet.height),
+                    },
+                    'aria-hidden': true,
+                  },
+                  h('i', { className: 'yoyo-jet-mist' }),
+                  (jet.drops || []).map((drop, index) =>
+                    h('i', {
+                      key: index,
+                      className: 'yoyo-jet-drop',
+                      style: {
+                        '--left': drop.left + '%',
+                        '--size': px(drop.size),
+                        '--dx': px(drop.dx),
+                        '--delay': drop.delay + 'ms',
+                      },
+                    }),
+                  ),
+                  h('i', { className: 'yoyo-jet-splash' }),
+                ),
+              ),
               timerStarted ? h(Hourglass, { durationMs: runDuration }) : null,
               mode === 'play'
                 ? h(
                     React.Fragment,
                     null,
-                    SONG_IDS.map((id, index) => {
-                      const Icon = SONG_ICONS[id];
+                    songIds.map((id, index) => {
+                      const Icon = SONG_ICONS[id] || NoteIcon;
                       const pos = songPositions[id] || defaultSongPos(index);
                       return h(
                         'button',
@@ -2534,9 +3008,9 @@ window.__ModuleLoader__.load({
                             if (Date.now() - songTapAtRef.current < 500) return;
                             chooseSong(id);
                           },
-                          'aria-label': tr(id + 'Song'),
+                          'aria-label': songLabel(id),
                           'aria-pressed': song === id,
-                          title: tr(id + 'Song'),
+                          title: songLabel(id),
                         },
                         h(Icon),
                       );
@@ -2758,6 +3232,163 @@ window.__ModuleLoader__.load({
                           h('b', null, settings.shrinkMs + 'ms'),
                         ),
                         h('div', { className: 'yoyo-hint' }, tr('animHint')),
+                      ),
+                      h(
+                        'div',
+                        { className: 'yoyo-settings-section' },
+                        h('div', { className: 'yoyo-settings-label' }, tr('water')),
+                        h(
+                          'div',
+                          { className: 'yoyo-slider-row' },
+                          h('span', null, tr('waterWidth')),
+                          h('input', {
+                            type: 'range',
+                            min: 2,
+                            max: 24,
+                            step: 1,
+                            value: settings.jetWidth,
+                            'aria-label': tr('waterWidth'),
+                            onChange: (event) =>
+                              updateSettings({ jetWidth: Number(event.target.value) }),
+                          }),
+                          h('b', null, settings.jetWidth + 'px'),
+                        ),
+                        h(
+                          'div',
+                          { className: 'yoyo-slider-row' },
+                          h('span', null, tr('waterSoftness')),
+                          h('input', {
+                            type: 'range',
+                            min: 0,
+                            max: 14,
+                            step: 1,
+                            value: settings.jetSoftness,
+                            'aria-label': tr('waterSoftness'),
+                            onChange: (event) =>
+                              updateSettings({ jetSoftness: Number(event.target.value) }),
+                          }),
+                          h('b', null, settings.jetSoftness + 'px'),
+                        ),
+                        h(
+                          'div',
+                          { className: 'yoyo-slider-row' },
+                          h('span', null, tr('waterHeight')),
+                          h('input', {
+                            type: 'range',
+                            min: 15,
+                            max: 60,
+                            step: 1,
+                            value: settings.jetHeight,
+                            'aria-label': tr('waterHeight'),
+                            onChange: (event) =>
+                              updateSettings({ jetHeight: Number(event.target.value) }),
+                          }),
+                          h('b', null, settings.jetHeight + '%'),
+                        ),
+                        h('div', { className: 'yoyo-hint' }, tr('waterHint')),
+                      ),
+                      h(
+                        'div',
+                        { className: 'yoyo-settings-section' },
+                        h('div', { className: 'yoyo-settings-label' }, tr('customSongs')),
+                        h('div', { className: 'yoyo-hint' }, tr('customHint')),
+                        h('input', {
+                          type: 'file',
+                          accept: 'image/*',
+                          className: 'yoyo-file-input',
+                          ref: scoreInputRef,
+                          onChange: handleScoreFile,
+                        }),
+                        h(
+                          'div',
+                          { className: 'yoyo-custom-row' },
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'yoyo-file',
+                              onClick: () => {
+                                try {
+                                  scoreInputRef.current?.click();
+                                } catch {
+                                  /* picker is optional */
+                                }
+                              },
+                            },
+                            tr('chooseScore'),
+                          ),
+                          h(
+                            'select',
+                            {
+                              className: 'yoyo-select',
+                              value: draft.key,
+                              'aria-label': tr('keyLabel'),
+                              onChange: (event) =>
+                                setDraft((previous) => ({ ...previous, key: event.target.value })),
+                            },
+                            Object.keys(JIANPU_KEYS).map((key) =>
+                              h('option', { key, value: key }, key + ' 调'),
+                            ),
+                          ),
+                        ),
+                        scorePreview
+                          ? h('img', { className: 'yoyo-score-thumb', src: scorePreview, alt: '' })
+                          : null,
+                        h('input', {
+                          className: 'yoyo-input',
+                          value: draft.name,
+                          placeholder: tr('songName'),
+                          'aria-label': tr('songName'),
+                          onChange: (event) =>
+                            setDraft((previous) => ({ ...previous, name: event.target.value })),
+                        }),
+                        h('textarea', {
+                          className: 'yoyo-textarea',
+                          value: draft.jianpu,
+                          placeholder: tr('jianpuPlaceholder'),
+                          'aria-label': tr('jianpuPlaceholder'),
+                          onChange: (event) =>
+                            setDraft((previous) => ({ ...previous, jianpu: event.target.value })),
+                        }),
+                        h('input', {
+                          className: 'yoyo-input',
+                          value: draft.lyrics,
+                          placeholder: tr('lyricsPlaceholder'),
+                          'aria-label': tr('lyricsPlaceholder'),
+                          onChange: (event) =>
+                            setDraft((previous) => ({ ...previous, lyrics: event.target.value })),
+                        }),
+                        h(
+                          'div',
+                          { className: 'yoyo-custom-row' },
+                          h(
+                            'button',
+                            { type: 'button', className: 'yoyo-file', onClick: addCustomSong },
+                            tr('addSong'),
+                          ),
+                        ),
+                        customSongs.length
+                          ? h(
+                              'div',
+                              { className: 'yoyo-custom-list' },
+                              customSongs.map((item) =>
+                                h(
+                                  'div',
+                                  { key: item.id, className: 'yoyo-custom-item' },
+                                  h('span', null, item.name + ' · ' + item.notes.length + ' 个音'),
+                                  h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      className: 'yoyo-reset',
+                                      onClick: () => removeCustomSong(item.id),
+                                    },
+                                    tr('remove'),
+                                  ),
+                                ),
+                              ),
+                            )
+                          : null,
                       ),
                       settingsError
                         ? h('div', { className: 'yoyo-error' }, tr(settingsError))
